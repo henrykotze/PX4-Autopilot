@@ -176,16 +176,30 @@ if [[ $INSTALL_NUTTX == "true" ]]; then
 			g++-multilib \
 			gcc-arm-none-eabi \
 			gcc-multilib \
-			esptool \
 			;
 
 		echo
 		echo "Fetching Xtensa compilers"
-		XTENSA_FILE_NAME=xtensa-esp-elf-13.2.0_20240530-x86_64-linux-gnu.tar.xz
-		wget -q -P $DIR https://github.com/espressif/crosstool-NG/releases/download/esp-13.2.0_20240530/$XTENSA_FILE_NAME
+		XTENSA_FILE_NAME=xtensa-esp-elf-14.2.0_20241119-x86_64-linux-gnu.tar.xz
+		wget -q -P $DIR https://github.com/espressif/crosstool-NG/releases/download/esp-14.2.0_20241119/$XTENSA_FILE_NAME
 		sudo tar -xf $DIR/$XTENSA_FILE_NAME -C /opt
 		rm $DIR/$XTENSA_FILE_NAME
 		echo 'export PATH=$PATH:/opt/xtensa-esp-elf/bin/' >> /home/$USER/.bashrc
+
+		# esptool: pin via pip (not apt) so the version matches what the
+		# ESP32 targets are actually tested against, rather than whatever
+		# happens to be in Ubuntu's repos.
+		echo
+		echo "Installing esptool"
+		if [[ "$(printf '%s\n' "$REQUIRED_VERSION" "$PYTHON_VERSION" | sort -V | head -n1)" == "$REQUIRED_VERSION" ]]; then
+			python3 -m pip install --break-system-packages esptool==4.11.dev2
+		else
+			if [ -n "$VIRTUAL_ENV" ]; then
+				python -m pip install esptool==4.11.dev2
+			else
+				python3 -m pip install --user esptool==4.11.dev2
+			fi
+		fi
 	fi
 
 	if [[ "${INSTALL_ARCH}" == "aarch64" ]]; then
