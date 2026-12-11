@@ -78,6 +78,7 @@ namespace GPIO
 {
 
 enum Pin {
+	PinInvalid = -1,
 	Pin0 = 0,
 	Pin1,
 	Pin2,
@@ -119,7 +120,7 @@ enum Pin {
 	Pin38,
 };
 struct GPIOPin {
-	Pin pin;
+	Pin pin{PinInvalid};
 };
 }
 

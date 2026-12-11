@@ -92,5 +92,68 @@ Next you need to go through all files under **boards/manufacturer/my-target-v1**
 1. **nuttx-config/include/board.h**: Configure the NuttX pins.
    For all peripherals with multiple pin options, NuttX needs to know the pin.
    They are defined in the chip-specific pinmap header file, for example [stm32f74xx75xx_pinmap.h](https://github.com/PX4/NuttX/blob/px4_firmware_nuttx-8.2/arch/arm/src/stm32f7/hardware/stm32f74xx75xx_pinmap.h).
-1. **src**: go through all files under **src** and update them as needed, in particular **board_config.h**.
+1. **src**: go through all files under **src** and update them as needed, in particular **board_config.h** and **spi.cpp** (see [Configuring the SPI Bus](#configuring-the-spi-bus) below).
 1. **init/rc.board_sensors**: start the sensors that are attached to the board.
+
+## Configuring the SPI Bus
+
+Each board declares the SPI devices that are physically wired to it in a table in **src/spi.cpp**, built using helpers from `<px4_arch/spi_hw_description.h>`. For example, from [boards/espressif/esp32_wifi_ap/src/spi.cpp](https://github.com/PX4/PX4-Autopilot/blob/main/boards/espressif/esp32_wifi_ap/src/spi.cpp):
+
+```cpp
+constexpr px4_spi_bus_t px4_spi_buses[SPI_BUS_MAX_BUS_ITEMS] = {
+	initSPIBus(SPI::Bus::SPI2, {
+		initSPIDevice(DRV_IMU_DEVTYPE_MPU6500, SPI::CS{GPIO::Pin(CONFIG_ESP32_SPI2_CSPIN)}),
+	}),
+	initSPIBus(SPI::Bus::SPI3, {
+		initSPIDevice(SPIDEV_MMCSD(0), SPI::CS{GPIO::Pin(CONFIG_ESP32_SPI3_CSPIN)})
+	}),
+};
+```
+
+One `initSPIBus()` call represents one physical SPI peripheral; it takes a list of `initSPIDevice()` entries, one per chip-select line wired to that bus.
+
+### initSPIDevice() arguments
+
+```cpp
+initSPIDevice(devtype, SPI::CS{...}, SPI::DRDY{...} /* optional */)
+```
+
+- **devtype** — identifies what's on the other end of the chip-select line, and determines how PX4 talks to it:
+  - A PX4 sensor devtype constant, e.g. `DRV_IMU_DEVTYPE_MPU6500`, `DRV_IMU_DEVTYPE_ICM42688P`, `DRV_BARO_DEVTYPE_MS5611` (defined in [drv_sensor.h](https://github.com/PX4/PX4-Autopilot/blob/main/src/drivers/drv_sensor.h)) — for devices driven by one of PX4's own `I2CSPIDriverBase`-based drivers (IMUs, barometers, etc).
+  - A NuttX `SPIDEV_*()` macro, e.g. `SPIDEV_FLASH(0)`, `SPIDEV_MMCSD(0)` — for devices handled entirely by a NuttX driver instead of a PX4 sensor driver (SD cards, external flash). These attach automatically at boot; there's no PX4 module to start for them.
+- **SPI::CS{GPIO::Pin(...)}** — the chip-select GPIO wired to this device.
+- **SPI::DRDY{GPIO::Pin(...)}** _(optional)_ — a data-ready interrupt pin, if the sensor has one wired up. It lets the driver sample on the sensor's own interrupt instead of a fixed polling interval; omit it if the pin isn't connected.
+
+::: info
+The header defining `initSPIBus`/`initSPIDevice` is architecture-specific, e.g. [.../espressif/esp32/include/px4_arch/spi_hw_description.h](https://github.com/PX4/PX4-Autopilot/blob/main/platforms/nuttx/src/px4/espressif/esp32/include/px4_arch/spi_hw_description.h), but the function signatures and table layout are the same across all supported chips.
+:::
+
+### How a driver finds its table entry
+
+At runtime, PX4's shared I2C/SPI driver framework (`BusInstanceIterator` / `SPIBusIterator`) scans this table for an entry whose `devtype` matches what the driver module asks for — e.g. `mpu6500 start` looks for `DRV_IMU_DEVTYPE_MPU6500`. That's why the module's start command doesn't need a CS pin or bus number: it's already in the table. It does still need a topology flag (`-s` internal SPI, `-S` external SPI, `-I`/`-X` for internal/external I2C) because the same CLI is shared by every board and the framework won't guess which topology to search — see `BusCLIArguments` in [i2c_spi_buses.h](https://github.com/PX4/PX4-Autopilot/blob/main/platforms/common/include/px4_platform_common/i2c_spi_buses.h).
+
+### Adding a new SPI sensor
+
+1. Find its devtype constant in [drv_sensor.h](https://github.com/PX4/PX4-Autopilot/blob/main/src/drivers/drv_sensor.h) (add one if it's a genuinely new sensor type).
+1. Add an `initSPIDevice(DRV_..._DEVTYPE_x, SPI::CS{...})` entry to the `initSPIBus()` for whichever bus/CS line it's wired to.
+1. Enable the driver in the board's **default.px4board**, e.g. `CONFIG_DRIVERS_IMU_INVENSENSE_MPU6500=y`.
+1. Start it from **init/rc.board_sensors** with the matching topology flag, e.g. `mpu6500 start -s`.
+
+### Replacing one SPI sensor with another
+
+If a new sensor is wired to the same chip-select line as an old one, only the `devtype` argument needs to change — the CS (and DRDY, if present) pin stays the same:
+
+```diff
+- initSPIDevice(DRV_IMU_DEVTYPE_MPU6500, SPI::CS{GPIO::Pin(CONFIG_ESP32_SPI2_CSPIN)}),
++ initSPIDevice(DRV_IMU_DEVTYPE_MPU9250, SPI::CS{GPIO::Pin(CONFIG_ESP32_SPI2_CSPIN)}),
+```
+
+Then swap the matching Kconfig driver and **rc.board_sensors** start command to the new part.
+
+::: info
+Swapping the devtype only works if the new sensor is electrically compatible with the existing wiring (same SPI mode, voltage, and — if present — DRDY polarity). It changes which driver PX4 talks to the pin with, not the electrical bus itself.
+:::
+
+### External/connector buses
+
+For buses exposed on a connector where the attached device isn't known at compile time (e.g. FMUv5's SPI5/SPI6), use `initSPIBusExternal()` / `initSPIConfigExternal()` instead of `initSPIBus()` / `initSPIDevice()`. These declare only CS (and optional DRDY) pins without a fixed devtype; the attached device's actual type is discovered and started at runtime. See [boards/px4/fmu-v5/src/spi.cpp](https://github.com/PX4/PX4-Autopilot/blob/main/boards/px4/fmu-v5/src/spi.cpp) for an example.

@@ -50,12 +50,6 @@
 /* LEDs */
 #define GPIO_LED_BLUE	4 | GPIO_OUTPUT
 
-/* GPIOs available*/
-#define GPIO_1	4 | GPIO_OUTPUT
-#define GPIO_2	4 | GPIO_OUTPUT
-#define GPIO_3	4 | GPIO_OUTPUT
-#define GPIO_4	4 | GPIO_OUTPUT
-
 #define PX4_NUMBER_I2C_BUSES 2
 
 #define BOARD_SPI_BUS_MAX_BUS_ITEMS 2
